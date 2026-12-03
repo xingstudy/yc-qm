@@ -516,7 +516,7 @@ jobs:
             image=$(cat "qm-${name}.image")
             expected=${image##*@}
             tag="docker.io/${DOCKERHUB_NAMESPACE}/qm-${name}:${RELEASE_TAG}"
-            if existing=$(docker buildx imagetools inspect "$tag" 2>/dev/null | awk '/^Digest:/ {print $2; exit}'); then
+            if existing=$(docker buildx imagetools inspect "$tag" 2>/dev/null | awk '/^Digest:/ && !found {print $2; found = 1}'); then
               if [ "$existing" != "$expected" ]; then
                 echo "$tag already points at a different digest" >&2
                 exit 1
@@ -572,11 +572,11 @@ jobs:
             image=$(cat "qm-${name}.image")
             expected=${image##*@}
             tag="docker.io/${DOCKERHUB_NAMESPACE}/qm-${name}:${RELEASE_TAG}"
-            existing=$(docker buildx imagetools inspect "$tag" 2>/dev/null | awk '/^Digest:/ {print $2; exit}' || true)
+            existing=$(docker buildx imagetools inspect "$tag" 2>/dev/null | awk '/^Digest:/ && !found {print $2; found = 1}' || true)
             if [ "$existing" != "$expected" ]; then
               docker buildx imagetools create --tag "$tag" "$image"
             fi
-            actual=$(docker buildx imagetools inspect "$tag" | awk '/^Digest:/ {print $2; exit}')
+            actual=$(docker buildx imagetools inspect "$tag" | awk '/^Digest:/ && !found {print $2; found = 1}')
             test "$actual" = "$expected"
             final="docker.io/${DOCKERHUB_NAMESPACE}/qm-${name}@${expected}"
             cosign sign --yes "$final"

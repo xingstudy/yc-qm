@@ -311,6 +311,32 @@ test("production version tags are promoted only after scan, signature, and compl
   assert.doesNotMatch(beforePromotion, /docker buildx imagetools create --tag/);
 });
 
+test("production digest checks read the full Buildx output and propagate inspection failures", () => {
+  const workflow = readFileSync(".github/workflows/release-production-images.yml", "utf8");
+  const inspections = [...workflow.matchAll(/docker buildx imagetools inspect "\$tag"[^\n]*?\| awk '[^'\n]+'/g)];
+  assert.equal(inspections.length, 3);
+
+  for (const [inspection] of inspections) {
+    const script = `set -o pipefail
+inspect_exit=$1
+tag=registry.example/image:release
+docker() {
+  printf 'Digest: sha256:expected\\n'
+  printf '%*s\\n' 1048576 ''
+  printf 'Digest: sha256:other\\n'
+  return "$inspect_exit"
+}
+${inspection}`;
+
+    const success = spawnSync("bash", ["-c", script, "inspect-digest", "0"], { encoding: "utf8" });
+    assert.equal(success.status, 0, success.stderr);
+    assert.equal(success.stdout, "sha256:expected\n");
+
+    const failure = spawnSync("bash", ["-c", script, "inspect-digest", "42"], { encoding: "utf8" });
+    assert.equal(failure.status, 42, failure.stderr);
+  }
+});
+
 test("registry verification retries only delayed signature visibility with bounded exponential backoff", () => {
   const directory = mkdtempSync(join(tmpdir(), "qm-cosign-verify-retry-"));
   const log = join(directory, "log");
