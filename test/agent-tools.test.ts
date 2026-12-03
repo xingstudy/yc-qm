@@ -3623,3 +3623,28 @@ test("quarantined mail remains pending for release and mailbox failures preserve
   );
   assert.ok(JSON.stringify(third).includes("data"));
 });
+
+test("cron patch drops schedule placeholders before dispatch like create", async () => {
+  const base = fakeToolContext();
+  let captured: Parameters<ToolContext["cronPatch"]>[1] | undefined;
+  const tc: ToolContext = {
+    ...base,
+    async cronPatch(id, req) {
+      captured = req;
+      return base.cronPatch(id, req);
+    },
+  };
+  await call(tool("cron", tc), {
+    action: "patch",
+    id: "cron-1",
+    schedule: { cron: "0 10 * * *", timezone: "Asia/Hong_Kong", everyMs: 0, firstFireAt: 0 },
+  });
+  assert.deepEqual(captured?.schedule, { cron: "0 10 * * *", timezone: "Asia/Hong_Kong" });
+  await call(tool("cron", tc), {
+    action: "patch",
+    id: "cron-1",
+    title: "Updated report",
+    schedule: { cron: "", timezone: "", everyMs: 0, firstFireAt: 0 },
+  });
+  assert.deepEqual(captured, { title: "Updated report" });
+});

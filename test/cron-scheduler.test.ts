@@ -27,8 +27,9 @@ function harness(
   reply: string | ((req: TurnRequest) => Promise<TurnResult>) = "CRON-OUTPUT-XYZ",
   directory?: DirectoryStore,
   maxFiresPerTick?: number,
+  backing = createMemoryMap<Cron>(),
 ) {
-  const crons = createCronStore();
+  const crons = createCronStore(backing);
   const deliveries = createDeliveryStore();
   const identity = createIdentityService();
   const notifications = createNotificationStore(createMemoryMap());
@@ -1765,4 +1766,40 @@ test("manual cron preparation and detached fire retain admission across pause", 
   assert.equal(resumed.started, true);
   if (resumed.started) await resumed.settled;
   await scheduler.stop();
+});
+
+test("saved ambiguous cron content fails until an explicit in-place repair", async () => {
+  const backing = createMemoryMap<Cron>();
+  const { crons, scheduler, calls, deliveries } = harness("report", undefined, undefined, backing);
+  const cron = await crons.create({
+    action: "check production",
+    schedule: { everyMs: 60_000 },
+    owner: "U1",
+    createdBy: "U1",
+    ownerScopeId: scopeId("personal", "U1"),
+    destination: { type: "web", target: "web:U1:setup" },
+  });
+  await backing.merge(cron.id, { message: "" });
+  const slot = cron.nextFireAt!;
+  await scheduler.tick(slot);
+  assert.equal((await crons.get(cron.id))?.lastFiredAt, slot);
+  assert.equal((await crons.get(cron.id))?.enabled, true);
+  const [failure] = (await crons.listFires(cron.id)).runs;
+  assert.equal(failure?.status, "failed");
+  assert.match(failure?.note ?? "", /Invalid cron content/);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await deliveries.pending("web"), []);
+
+  await crons.update(cron.id, { title: "Still requires repair" });
+  await backing.merge(cron.id, { message: "old reminder" });
+  await runNowSettled(scheduler, cron.id);
+  assert.equal((await crons.listFires(cron.id)).runs.filter((run) => run.status === "failed").length, 2);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await deliveries.pending("web"), []);
+
+  await crons.update(cron.id, { action: cron.action });
+  await runNowSettled(scheduler, cron.id);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0]!.text, /check production/);
+  assert.equal((await deliveries.pending("web"))[0]?.text, "report");
 });

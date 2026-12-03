@@ -246,6 +246,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (isOneShotSchedule(cron.schedule)) await deps.crons.setEnabled(cron.id, false);
       return { authzFailed: false };
     }
+    const validContent =
+      cron.message === undefined
+        ? typeof cron.action === "string" && Boolean(cron.action.trim())
+        : cron.action === undefined && typeof cron.message === "string" && Boolean(cron.message.trim());
+    if (!validContent) {
+      await recordFire(cron, {
+        ...runningEntry,
+        endedAt: now(),
+        status: "failed",
+        note: "Invalid cron content. Edit and save either a nonblank task or a fixed message before running again.",
+      });
+      return { authzFailed: false };
+    }
     const mentionRoster = await cronMentionRoster(deps, cron).catch(() => undefined);
     let outcome: Awaited<ReturnType<typeof runTrigger>>;
     try {

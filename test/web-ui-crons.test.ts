@@ -45,7 +45,7 @@ function asUser(user: string, init: RequestInit = {}): RequestInit {
 }
 
 interface CronBody {
-  cron: { title?: string; enabled: boolean; archived?: boolean };
+  cron: { title?: string; action?: string; message?: string; enabled: boolean; archived?: boolean };
 }
 
 test("list, rename, archive, disable, enable, run, delete are owner-gated", async () => {
@@ -265,4 +265,31 @@ test("a private-channel MEMBER may manage a shared cron via the web; a public-ch
   assert.equal(carolPriv.status, 404, "a non-member is denied");
 
   for (const id of [privCron.id, pubCron.id]) await built.app.deleteCron(id);
+});
+
+test("web cron edits validate and replace task or fixed message content", async () => {
+  const cron = await built.app.createCron({
+    action: "check status",
+    schedule: { everyMs: 3_600_000 },
+    owner: "cron-editor",
+    createdBy: "cron-editor",
+    ownerScopeId: "personal:cron-editor",
+  });
+  try {
+    const patch = (body: object) =>
+      fetch(webBase + "/api/crons/" + cron.id, asUser("cron-editor", { method: "PATCH", body: JSON.stringify(body) }));
+    assert.equal((await patch({ task: "check status", text: "notify" })).status, 400);
+    const fixed = await patch({ task: "", text: "  fixed reminder  " });
+    assert.equal(fixed.status, 200);
+    const fixedCron = ((await fixed.json()) as CronBody).cron;
+    assert.equal(fixedCron.message, "  fixed reminder  ");
+    assert.equal("action" in fixedCron, false);
+    const dynamic = await patch({ task: "check again" });
+    assert.equal(dynamic.status, 200);
+    const dynamicCron = ((await dynamic.json()) as CronBody).cron;
+    assert.equal(dynamicCron.action, "check again");
+    assert.equal("message" in dynamicCron, false);
+  } finally {
+    await built.app.deleteCron(cron.id);
+  }
 });

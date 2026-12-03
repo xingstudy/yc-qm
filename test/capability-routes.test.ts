@@ -704,6 +704,25 @@ describe("capability-token control plane (crons + webhooks + SOUL)", () => {
     assert.equal((await get(`/v1/crons/${id}`, { "x-agent-capability": await capFor("U1") })).status, 404);
   });
 
+  it("allows explicit cron content mode changes via a capability", async () => {
+    const headers = { "x-agent-capability": await capFor("U1") };
+    const made = await post("/v1/crons", { schedule: { everyMs: 60_000 }, task: "check services", text: "" }, headers);
+    assert.equal(made.status, 200);
+    const { cron } = (await made.json()) as { cron: { id: string; message?: string } };
+    assert.equal("message" in cron, false);
+    const path = "/v1/crons/" + cron.id;
+    try {
+      assert.equal((await patch(path, { task: "check", text: "remind" }, headers)).status, 400);
+      const fixed = await patch(path, { message: "remind" }, headers);
+      assert.equal(fixed.status, 200);
+      const saved = (await fixed.json()) as { cron: { action?: string; message?: string } };
+      assert.equal(saved.cron.message, "remind");
+      assert.equal("action" in saved.cron, false);
+    } finally {
+      await del(path, headers);
+    }
+  });
+
   it("the runs endpoint reads the fire table and strips the legacy fireLog from the cron", async () => {
     const created = (await (
       await post(

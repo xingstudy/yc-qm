@@ -7692,11 +7692,19 @@ const apiRoutes: readonly WebRoute[] = [
     handle: async (c) => {
       const { req, res, user } = c;
       const id = c.params.id!;
-      let patch: { title?: string; task?: string; schedule?: unknown; enabled?: boolean; archived?: boolean } = {};
+      let patch: {
+        title?: string;
+        task?: string;
+        text?: string;
+        schedule?: unknown;
+        enabled?: boolean;
+        archived?: boolean;
+      } = {};
       try {
         const p = JSON.parse(await readBody(req)) as {
           title?: unknown;
           task?: unknown;
+          text?: unknown;
           schedule?: unknown;
           enabled?: unknown;
           archived?: unknown;
@@ -7707,9 +7715,14 @@ const apiRoutes: readonly WebRoute[] = [
           patch = { ...patch, title: p.title.trim() };
         }
         if ("task" in p) {
-          if (typeof p.task !== "string" || !p.task.trim())
-            return json(res, 400, { error: "bad_request", message: "task must be a non-empty string" });
-          patch = { ...patch, task: p.task.trim() };
+          if (typeof p.task !== "string")
+            return json(res, 400, { error: "bad_request", message: "task must be a string" });
+          patch = { ...patch, task: p.task };
+        }
+        if ("text" in p) {
+          if (typeof p.text !== "string")
+            return json(res, 400, { error: "bad_request", message: "text must be a string" });
+          patch = { ...patch, text: p.text };
         }
         if ("schedule" in p) patch = { ...patch, schedule: p.schedule };
         if ("enabled" in p) {
@@ -7729,7 +7742,7 @@ const apiRoutes: readonly WebRoute[] = [
       if (Object.keys(patch).length === 0)
         return json(res, 400, {
           error: "bad_request",
-          message: "expected title, task, schedule, enabled, or archived",
+          message: "expected title, task, text, schedule, enabled, or archived",
         });
       if (patch.archived === true) patch = { ...patch, enabled: false };
       return relayCore(
