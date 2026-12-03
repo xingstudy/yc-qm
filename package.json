@@ -130,8 +130,8 @@
     "axios": "1.20.0",
     "brace-expansion": "^5.0.12",
     "follow-redirects": "1.16.2",
-    "glob": "14.0.3",
-    "minimatch": "11.0.3",
+    "glob": "14.0.7",
+    "minimatch": "11.0.10",
     "fast-json-stringify": {
       "fast-uri": "4.2.3"
     },
@@ -146,7 +146,10 @@
     "effect": {
       ".": "4.0.0-beta.103",
       "toml": "5.0.1"
-    }
+    },
+    "cross-spawn": "7.1.2",
+    "tar": "8.0.2",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

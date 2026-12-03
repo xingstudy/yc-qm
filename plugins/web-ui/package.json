@@ -66,6 +66,7 @@
       "zod": "3.25.76"
     },
     "katex": "$katex",
-    "zod-to-json-schema": "3.25.2"
+    "zod-to-json-schema": "3.25.2",
+    "ws": "8.23.1"
   }
 }

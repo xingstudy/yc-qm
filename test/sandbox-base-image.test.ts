@@ -11,32 +11,26 @@ test("the sandbox base permits Claude Code's required install script", () => {
 test("the sandbox base replaces npm's vulnerable bundled dependencies", () => {
   const dockerfile = readFileSync(new URL("../fly/Dockerfile", import.meta.url), "utf8");
   const nodeRuntime = dockerfile.match(/FROM node:[\s\S]*?(?=\nFROM ubuntu:)/)?.[0];
-  const npmFix = nodeRuntime?.match(/RUN npm install -g[\s\S]*?&& rm -rf \/root\/\.npm/)?.[0];
-  const finalStage = dockerfile.match(/FROM ubuntu:[\s\S]*/)?.[0];
+  const patch = readFileSync(new URL("../aws/microvm-agent/patch-npm.sh", import.meta.url), "utf8");
 
-  assert.ok(npmFix);
-  assert.ok(finalStage);
-  assert.match(npmFix, /\bbrace-expansion@5\.0\.12\b/);
-  assert.match(npmFix, /\bip-address@10\.7\.5\b/);
+  assert.ok(nodeRuntime);
+  assert.match(nodeRuntime, /^COPY aws\/microvm-agent\/patch-npm.sh \/tmp\/patch-npm.sh$/m);
+  assert.match(nodeRuntime, /&& sh \/tmp\/patch-npm.sh/);
   for (const [name, version] of [
+    ["brace-expansion", "5.0.12"],
+    ["ip-address", "10.7.5"],
     ["http-cache-semantics", "4.3.0"],
     ["undici", "6.29.1"],
+    ["glob", "14.0.7"],
+    ["minimatch", "11.0.10"],
+    ["path-scurry", "3.0.0"],
+    ["postcss-selector-parser", "7.1.6"],
+    ["@isaacs/nonrecursive-glob-match", "1.1.0"],
+    ["tar", "8.0.2"],
   ]) {
-    assert.ok(npmFix.includes(`${name}@${version}`));
-    assert.ok(npmFix.includes(`/usr/local/lib/node_modules/npm/node_modules/${name}`));
-    assert.ok(npmFix.includes(`/tmp/npm-fixes/node_modules/${name}`));
-    assert.ok(finalStage.includes(`["${name}", "${version}"]`));
+    assert.ok(patch.includes(`${name}@${version}`));
+    assert.ok(patch.includes(`"${name}":"${version}"`) || patch.includes(`${name}:"${version}"`));
   }
-  assert.match(npmFix, /npm install --prefix \/tmp\/npm-fixes[\s\S]*?\btar@7\.5\.22/);
-  assert.match(npmFix, /rm -rf[\s\S]*?\/usr\/local\/lib\/node_modules\/npm\/node_modules\/tar/);
-  assert.match(
-    npmFix,
-    /cp -a[\s\S]*?\/tmp\/npm-fixes\/node_modules\/tar[\s\S]*?\/usr\/local\/lib\/node_modules\/npm\/node_modules\//,
-  );
-  assert.match(
-    finalStage,
-    /RUN claude --version[\s\S]*?node -e 'const tar = require\("\/usr\/local\/lib\/node_modules\/npm\/node_modules\/tar"\); const \{ version \} = require\("\/usr\/local\/lib\/node_modules\/npm\/node_modules\/tar\/package\.json"\); if \(!tar \|\| version !== "7\.5\.22"\) throw new Error\(`unexpected tar version \$\{version\}`\)'/,
-  );
 });
 
 test("the sandbox base builds a patched GitHub CLI", () => {
