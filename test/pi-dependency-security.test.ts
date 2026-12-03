@@ -83,8 +83,12 @@ test("Pi and MCP security overrides are materialized by the root lockfile", () =
   assert.deepEqual(lockedVersions(packages, "body-parser"), ["2.4.0"]);
   assert.deepEqual(lockedVersions(packages, "follow-redirects"), ["1.16.2"]);
   assert.deepEqual(lockedVersions(webUiLock.packages ?? {}, "follow-redirects"), ["1.16.2"]);
-  assert.deepEqual(lockedVersions(packages, "glob"), ["14.0.3"]);
-  assert.deepEqual(lockedVersions(packages, "minimatch"), ["11.0.3"]);
+  assert.deepEqual(lockedVersions(packages, "cross-spawn"), ["7.1.2"]);
+  assert.deepEqual(lockedVersions(packages, "tar"), ["8.0.2"]);
+  assert.deepEqual(lockedVersions(packages, "ws"), ["8.23.1"]);
+  assert.deepEqual(lockedVersions(webUiLock.packages ?? {}, "ws"), ["8.23.1"]);
+  assert.deepEqual(lockedVersions(packages, "glob"), ["14.0.7"]);
+  assert.deepEqual(lockedVersions(packages, "minimatch"), ["11.0.10"]);
   assert.match(
     readFileSync(new URL(`../${piLicensePath}`, import.meta.url), "utf8"),
     /Copyright \(c\) 2025 Mario Zechner/,

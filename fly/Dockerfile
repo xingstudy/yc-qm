@@ -15,30 +15,12 @@ RUN GOPROXY="$GOPROXY" go mod download "github.com/cli/cli/v2@v${GH_VERSION}" \
 
 FROM node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d AS node-runtime
 
+COPY aws/microvm-agent/patch-npm.sh /tmp/patch-npm.sh
 RUN npm install -g --allow-scripts=@anthropic-ai/claude-code \
       @anthropic-ai/claude-code@2.1.251 \
       @openai/codex@0.147.0 \
-      npm@12.0.2 \
-  && npm install --prefix /tmp/npm-fixes --ignore-scripts --omit=dev \
-      brace-expansion@5.0.12 \
-      ip-address@10.7.5 \
-      http-cache-semantics@4.3.0 \
-      undici@6.29.1 \
-      tar@7.5.22 \
-  && rm -rf \
-      /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
-      /usr/local/lib/node_modules/npm/node_modules/ip-address \
-      /usr/local/lib/node_modules/npm/node_modules/http-cache-semantics \
-      /usr/local/lib/node_modules/npm/node_modules/undici \
-      /usr/local/lib/node_modules/npm/node_modules/tar \
-  && cp -a \
-      /tmp/npm-fixes/node_modules/brace-expansion \
-      /tmp/npm-fixes/node_modules/ip-address \
-      /tmp/npm-fixes/node_modules/http-cache-semantics \
-      /tmp/npm-fixes/node_modules/undici \
-      /tmp/npm-fixes/node_modules/tar \
-      /usr/local/lib/node_modules/npm/node_modules/ \
-  && rm -rf /root/.npm /tmp/npm-fixes /tmp/node-compile-cache
+  && sh /tmp/patch-npm.sh \
+  && rm -rf /tmp/patch-npm.sh /tmp/node-compile-cache
 
 FROM ubuntu:26.04@sha256:678c6550cc43645e08669028bc177f50be4e7c5b8cca677067b1914d4afc7a03
 
@@ -98,8 +80,6 @@ RUN claude --version \
   && codex --version \
   && node --version \
   && npm --version \
-  && node -e 'const tar = require("/usr/local/lib/node_modules/npm/node_modules/tar"); const { version } = require("/usr/local/lib/node_modules/npm/node_modules/tar/package.json"); if (!tar || version !== "7.5.22") throw new Error(`unexpected tar version ${version}`)' \
-  && node -e 'for (const [name, expected] of [["http-cache-semantics", "4.3.0"], ["undici", "6.29.1"]]) { require(`/usr/local/lib/node_modules/npm/node_modules/${name}`); const { version } = require(`/usr/local/lib/node_modules/npm/node_modules/${name}/package.json`); if (version !== expected) throw new Error(`${name}: unexpected version ${version}`); }' \
   && aws --version \
   && gh --version
 
