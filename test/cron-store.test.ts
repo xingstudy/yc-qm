@@ -295,6 +295,7 @@ test("create dedups a byte-identical retry: same input inserts once and returns 
   const input = {
     ...base,
     schedule: { everyMs: 60_000, firstFireAt: 1_000_000 },
+    action: undefined,
     message: "ping",
     destination: { type: "slack", target: "C1" },
   };
@@ -893,4 +894,26 @@ test("backfillFires survives a cron deleted mid-loop: entries still reach the ta
   assert.equal((await store.listFires("gone")).total, 1, "the deleted cron's history still reaches the table");
   assert.equal((await store.listFires("stays")).total, 1);
   assert.equal((await backing.get("stays"))!.fireLog, undefined, "the surviving cron is still stripped");
+});
+
+test("normalizes cron content before deduping and replaces content atomically on edit", async () => {
+  const store = createCronStore();
+  const input = { ...base, schedule: { everyMs: 60_000 } };
+  const cron = await store.create({ ...input, message: "  " });
+  assert.equal(await store.create(input).then((retry) => retry.id), cron.id);
+  assert.equal("message" in cron, false);
+  await assert.rejects(store.create({ ...input, message: "send this" }), /Choose either/);
+  await assert.rejects(store.create({ ...input, action: "", message: " " }), /Provide a nonblank/);
+  await assert.rejects(store.update(cron.id, { action: "run", message: "send" }), /Choose either/);
+  await assert.rejects(store.update(cron.id, { action: " " }), /Provide a nonblank/);
+  const fixed = await store.update(cron.id, { message: "  send verbatim\n", action: "" });
+  assert.ok(fixed);
+  assert.equal("action" in fixed, false);
+  assert.equal(fixed.message, "  send verbatim\n");
+  assert.equal((await store.update(cron.id, { title: "Reminder", action: "", message: " " }))?.message, fixed.message);
+  const task = await store.update(cron.id, { action: "check data" });
+  assert.ok(task);
+  assert.equal(task.action, "check data");
+  assert.equal("message" in task, false);
+  assert.equal(task.id, cron.id);
 });

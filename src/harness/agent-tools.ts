@@ -2209,7 +2209,7 @@ export function createAgentTools(ref: ToolContextRef, opts?: AgentToolsOptions):
       'not a generic word like "Run" or "First". It sits in a list next to the owner\'s other crons, ' +
       'so make it distinctive and scannable. Provide EITHER `task` (a prompt re-evaluated at fire time — "check Gmail and ' +
       'summarize anything notable; if nothing changed, call finish_silently") OR `text` (exact words to send ' +
-      "verbatim, a reminder/relay), not both. `schedule` is one of: {cron,timezone} for calendar times " +
+      "verbatim, a reminder/relay). Omit the unused field. `schedule` is one of: {cron,timezone} for calendar times " +
       "(`cron` is a 5-field expression `minute hour day-of-month month day-of-week`; `timezone` is an IANA " +
       'name like "America/Los_Angeles" — if the user gave a local time use the timezone from "The user\'s ' +
       "local time\" unless they name another; omit to use this turn's timezone — do NOT compute future epochs " +
@@ -2529,11 +2529,12 @@ export function createAgentTools(ref: ToolContextRef, opts?: AgentToolsOptions):
               text("[error] cron patch requires `id`."),
               true,
             );
+          const schedule = params.schedule && normalizeToolCronSchedule(params.schedule);
           const r = await tc.cronPatch(id, {
             ...(params.title !== undefined ? { title: params.title } : {}),
             ...(params.task !== undefined ? { action: params.task } : {}),
             ...(params.text !== undefined ? { text: params.text } : {}),
-            ...(params.schedule !== undefined ? { schedule: params.schedule } : {}),
+            ...(schedule && Object.keys(schedule).length > 0 ? { schedule } : {}),
             ...(params.enabled !== undefined ? { enabled: params.enabled } : {}),
             ...(params.archived !== undefined ? { archived: params.archived } : {}),
             ...(params.unfurlLinks !== undefined ? { unfurlLinks: params.unfurlLinks } : {}),

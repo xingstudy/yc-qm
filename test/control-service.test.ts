@@ -1237,3 +1237,28 @@ test("a privileged cron's note is writable by its own fire (grants intact) but r
   );
   assert.ok(liveOwner.ok, "a live owner turn may still write the note");
 });
+
+test("control accepts an empty message placeholder, rejects conflicts, and repairs a legacy row", async () => {
+  const { built, control } = setup();
+  const cap = claims("U1");
+  const request = { schedule: { everyMs: 60_000 }, action: "check status", text: "" };
+  const made = await control.createCron(request, cap);
+  assert.ok(made.ok);
+  assert.equal("message" in made.cron, false);
+  const invalid = await control.createCron({ ...request, text: "send this" }, cap);
+  assert.ok(!invalid.ok);
+  assert.equal(invalid.code, "bad_request");
+  const legacy = { ...made.cron, message: "" };
+  const getCron = built.app.getCron.bind(built.app);
+  built.app.getCron = async (id) => (id === legacy.id ? legacy : getCron(id));
+  let updated = false;
+  const updateCron = built.app.updateCron.bind(built.app);
+  built.app.updateCron = async (id, patch) => {
+    updated = true;
+    return updateCron(id, patch);
+  };
+  const fixed = await control.patchCron(legacy.id, { action: request.action }, cap);
+  assert.ok(fixed.ok);
+  assert.ok(updated);
+  assert.equal("message" in fixed.cron, false);
+});

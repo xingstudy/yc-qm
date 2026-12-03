@@ -23,7 +23,9 @@ function isCreateCron(b: unknown): b is CreateCronInput {
   return (
     isObj(b) &&
     userScheduleFromBody(b.schedule) !== null &&
-    (typeof b.action === "string" || typeof (b as { message?: unknown }).message === "string") &&
+    (typeof b.action === "string" || typeof b.message === "string") &&
+    (b.action === undefined || typeof b.action === "string") &&
+    (b.message === undefined || typeof b.message === "string") &&
     (b as { unattendedGrants?: unknown }).unattendedGrants === undefined &&
     typeof b.ownerScopeId === "string" &&
     typeof b.owner === "string" &&
@@ -100,6 +102,8 @@ function isCronPatch(b: unknown): b is {
   title?: string;
   task?: string;
   action?: string;
+  text?: string;
+  message?: string;
   schedule?: unknown;
   enabled?: boolean;
   archived?: boolean;
@@ -121,6 +125,8 @@ function isCronPatch(b: unknown): b is {
   if (hasTitle && typeof b.title !== "string") return false;
   if (hasAction && typeof b.action !== "string") return false;
   if (hasTask && typeof b.task !== "string") return false;
+  if (b.text !== undefined && typeof b.text !== "string") return false;
+  if (b.message !== undefined && typeof b.message !== "string") return false;
   if (hasEnabled && typeof b.enabled !== "boolean") return false;
   if (hasArchived && typeof b.archived !== "boolean") return false;
   if (hasUnfurlLinks && typeof b.unfurlLinks !== "boolean") return false;
@@ -139,6 +145,8 @@ function hasCronPatchFields(b: Record<string, unknown>): boolean {
     b.title !== undefined ||
     b.action !== undefined ||
     b.task !== undefined ||
+    b.text !== undefined ||
+    b.message !== undefined ||
     b.schedule !== undefined ||
     b.enabled !== undefined ||
     b.archived !== undefined ||
@@ -361,7 +369,7 @@ async function cronRuns(ctx: ApiCtx): Promise<void> {
 }
 
 const CRON_PATCH_BAD_REQUEST =
-  "expected a cron patch: title (string), task (string), schedule, enabled (boolean), archived (boolean), unfurlLinks (boolean), runAs (owner/scopeFloor/scopeShared), and/or unattendedGrants (string[])";
+  "expected a cron patch: title (string), task or text (string), schedule, enabled (boolean), archived (boolean), unfurlLinks (boolean), runAs (owner/scopeFloor/scopeShared), and/or unattendedGrants (string[])";
 
 async function cronById(ctx: ApiCtx): Promise<void> {
   const { res, app, pathname, method, body, capability } = ctx;
@@ -385,12 +393,14 @@ async function cronById(ctx: ApiCtx): Promise<void> {
     }
     const schedule =
       body.schedule !== undefined ? userScheduleFromBody(body.schedule, defaultTimezoneFor(capability))! : undefined;
-    const task = body.action ?? body.task;
+    const task = taskText(body);
+    const text = exactText(body);
     const r = await ctx.deps.control.patchCron(
       id,
       {
         ...(body.title !== undefined ? { title: body.title } : {}),
         ...(task !== undefined ? { action: task } : {}),
+        ...(text !== undefined ? { text } : {}),
         ...(schedule !== undefined ? { schedule } : {}),
         ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
         ...(body.archived !== undefined ? { archived: body.archived } : {}),
@@ -431,7 +441,8 @@ async function cronById(ctx: ApiCtx): Promise<void> {
       message: "changing a cron's mode requires an agent capability token",
     });
   const schedule = body.schedule !== undefined ? userScheduleFromBody(body.schedule)! : undefined;
-  const task = body.action ?? body.task;
+  const task = taskText(body);
+  const text = exactText(body);
   if (body.unfurlLinks !== undefined && !cron.destination) {
     return sendJson(res, 400, {
       error: "bad_request",
@@ -441,6 +452,7 @@ async function cronById(ctx: ApiCtx): Promise<void> {
   const patch: CronPatch = {
     ...(body.title !== undefined ? { title: body.title } : {}),
     ...(task !== undefined ? { action: task } : {}),
+    ...(text !== undefined ? { message: text } : {}),
     ...(schedule !== undefined ? { schedule } : {}),
     ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
     ...(body.archived !== undefined ? { archived: body.archived } : {}),

@@ -6160,6 +6160,15 @@ a.connector-widget:focus-visible {
   width: 100%;
 }
 
+.cron-edit-dialog .cron-repair-option {
+  display: flex;
+  align-items: center;
+}
+
+.cron-repair-option input[type="checkbox"] {
+  width: auto;
+}
+
 .cron-run-list {
   display: grid;
   gap: 0;

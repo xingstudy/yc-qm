@@ -300,3 +300,24 @@ test("pg cron_fires: existing legacy history and later legacy completions remain
     await client.end();
   }
 });
+
+test("pg crons remove the old content key when repairing or changing modes", { skip }, async () => {
+  const backing = createPostgresMapFactory(URL!).map<Cron>("fire_test_crons");
+  const store = createCronStore(backing);
+  const cron = await store.create({ ...base, action: "check service", schedule: { everyMs: 60_000 } });
+  await backing.merge(cron.id, { message: "" });
+
+  await store.update(cron.id, { title: "Service check" });
+  assert.equal((await backing.get(cron.id))?.message, "");
+  await store.update(cron.id, { action: cron.action });
+  const repaired = await backing.get(cron.id);
+  assert.ok(repaired);
+  assert.equal(repaired.action, cron.action);
+  assert.equal("message" in repaired, false);
+
+  await store.update(cron.id, { message: "  reminder  " });
+  const fixed = await backing.get(cron.id);
+  assert.ok(fixed);
+  assert.equal(fixed.message, "  reminder  ");
+  assert.equal("action" in fixed, false);
+});

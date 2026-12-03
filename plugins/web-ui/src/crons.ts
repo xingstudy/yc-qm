@@ -150,8 +150,12 @@ async function refreshCrons(opts: { showLoading?: boolean } = {}): Promise<boole
   }
 }
 
+function cronShowsMessage(c: CronView): boolean {
+  return Boolean(c.message?.trim()) || (c.message !== undefined && c.action === undefined);
+}
+
 function cronText(c: CronView): string {
-  return c.message ?? c.action ?? "";
+  return (cronShowsMessage(c) ? c.message : c.action) ?? "";
 }
 
 function cleanCronText(text: string): string {
@@ -503,7 +507,7 @@ function openCron(c: CronView, opts: { push?: boolean; refreshRuns?: boolean } =
         </div>
         ${notice ? html`<div class="hint">${notice}</div>` : ""}
         <section class="cron-detail-card cron-detail-task">
-          <h2>${t(c.message !== undefined ? "Message" : "Task")}</h2>
+          <h2>${t(cronShowsMessage(c) ? "Message" : "Task")}</h2>
           <div class="cron-detail-task-text" dir="auto">${cronText(c)}</div>
         </section>
         <section class="cron-detail-card">
@@ -801,18 +805,25 @@ function cronDialogTpl(dialog: { kind: "rename" | "delete"; cron: CronView }): T
       </div>
       <label>Title<input name="title" maxlength="80" value=${c.title ?? cronTitle(c)} required /></label>
       ${
-        c.message === undefined
+        !cronShowsMessage(c)
           ? html`<label>Task<textarea name="task" rows="5" required>${cronText(c)}</textarea></label>`
           : html`<div class="field">
               <label>Message</label>
               <div class="value pre">${c.message}</div>
             </div>`
       }
+      ${
+        !cronShowsMessage(c) && c.message !== undefined
+          ? html`<label class="cron-repair-option"
+              ><input name="repair" type="checkbox" /> ${t("Use this task to repair the cron")}</label
+            >`
+          : nothing
+      }
       <p class="hint">
         ${
           editableChat
             ? t(
-                c.message === undefined
+                !cronShowsMessage(c)
                   ? "To change the schedule, timezone, destination, or run mode, use the agent so it can validate the resulting behavior and permissions."
                   : "To change the message, schedule, timezone, destination, or run mode, use the agent so it can validate the resulting behavior and permissions.",
               )
@@ -836,13 +847,15 @@ async function saveCronEdit(event: SubmitEvent, c: CronView): Promise<void> {
   const form = event.currentTarget as HTMLFormElement;
   const title = (form.elements.namedItem("title") as HTMLInputElement).value.trim();
   const taskControl = form.elements.namedItem("task") as HTMLTextAreaElement | null;
-  const task = taskControl?.value.trim();
+  const task = taskControl?.value;
+  const repair = (form.elements.namedItem("repair") as HTMLInputElement | null)?.checked;
   const error = form.querySelector<HTMLElement>(".form-error");
-  if (!title || (taskControl && !task)) {
+  if (!title || (taskControl && !task?.trim())) {
     if (error) error.textContent = t(taskControl ? "Title and task are required." : "Title is required.");
     return;
   }
-  const ok = await patchCron(c.id, { title, ...(task ? { task } : {}) }, "edit failed");
+  const updateTask = task !== undefined && (repair || task !== c.action);
+  const ok = await patchCron(c.id, { title, ...(updateTask ? { task } : {}) }, "edit failed");
   if (!ok) return;
   cronDialog = null;
   cronActionNotice = t("Cron updated.");

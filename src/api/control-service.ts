@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Cron, CronFireLogEntry, CronSchedule, Destination, Principal, Webhook } from "../types.ts";
-import type { CreateCronInput, CronPatch } from "../cron/cron-store.ts";
+import { cronContentPatch, type CreateCronInput, type CronPatch } from "../cron/cron-store.ts";
 import type { CreateWebhookInput } from "../webhooks/webhook-store.ts";
 import type { CapabilityClaims } from "../auth/capability-token.ts";
 import {
@@ -289,6 +289,15 @@ async function patchFromCronPatchRequest(
       message: CRON_PATCH_NOTHING_TO_CHANGE,
     };
   }
+  let content: Pick<Cron, "action" | "message"> = {};
+  if (req.action !== undefined || req.text !== undefined) {
+    try {
+      const hasOtherEdits = hasCronPatchField({ ...req, action: undefined, text: undefined });
+      content = cronContentPatch(req.action, req.text, hasOtherEdits);
+    } catch (error) {
+      return { ok: false, code: "bad_request", message: errMessage(error) };
+    }
+  }
   const mode = await resolveRunAsChange(app, before, req.runAs, capability);
   if (!mode.ok) return mode;
   const changesMode = mode.patch.runAs !== undefined;
@@ -301,8 +310,7 @@ async function patchFromCronPatchRequest(
   }
   return {
     ...(req.title !== undefined ? { title: req.title } : {}),
-    ...(req.action !== undefined ? { action: req.action } : {}),
-    ...(req.text !== undefined ? { message: req.text } : {}),
+    ...content,
     ...(req.schedule !== undefined ? { schedule: withDefaultTimezone(req.schedule, capability) } : {}),
     ...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
     ...(req.archived !== undefined ? { archived: req.archived } : {}),
@@ -368,8 +376,11 @@ export function createControlService(app: App, scheduler?: Scheduler, admin?: Ad
         const invalid = validateUnattendedGrants(req.unattendedGrants);
         if (invalid) return { ok: false, code: "bad_request", message: invalid };
       }
-      if (req.action === undefined && req.text === undefined) {
-        return { ok: false, code: "bad_request", message: "task (what to do) or text (exact text to send) required" };
+      let content: Pick<Cron, "action" | "message">;
+      try {
+        content = cronContentPatch(req.action, req.text);
+      } catch (error) {
+        return { ok: false, code: "bad_request", message: errMessage(error) };
       }
       const target = normalizeReachTarget(req);
       const destinationKey = normalizeRoutingString(req.destinationKey);
@@ -544,8 +555,7 @@ export function createControlService(app: App, scheduler?: Scheduler, admin?: Ad
 
       const input: CreateCronInput = {
         schedule: withDefaultTimezone(req.schedule, capability),
-        ...(req.action !== undefined ? { action: req.action } : {}),
-        ...(req.text !== undefined ? { message: req.text } : {}),
+        ...content,
         owner: capability.actorId,
         createdBy: capability.actorId,
         ownerScopeId,

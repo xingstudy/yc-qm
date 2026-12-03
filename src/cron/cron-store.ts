@@ -83,6 +83,23 @@ export interface CronStore {
   due(now: number): Promise<Array<Cron & { scheduledAt: number }>>;
 }
 
+export function cronContentPatch(
+  action?: string,
+  message?: string,
+  allowEmpty = false,
+): Pick<Cron, "action" | "message"> {
+  const task = action?.trim() ? action : undefined;
+  const text = message?.trim() ? message : undefined;
+  if (task !== undefined && text !== undefined) {
+    throw new Error("Choose either a cron task or a fixed message.");
+  }
+  if (task === undefined && text === undefined) {
+    if (allowEmpty) return {};
+    throw new Error("Provide a nonblank cron task or fixed message.");
+  }
+  return { action: task, message: text };
+}
+
 export function isDeferred(cron: Pick<Cron, "deferUntil">, now: number): boolean {
   return cron.deferUntil !== undefined && now < cron.deferUntil;
 }
@@ -102,6 +119,7 @@ export function createCronStore(
   return {
     async create(input) {
       assertNoEscalation(input);
+      const { action, message } = cronContentPatch(input.action, input.message);
       const now = Date.now();
       const title = normalizeTitle(input.title);
       const { schedule, nextFireAt } = normalizeSchedule(input.schedule, now);
@@ -109,8 +127,8 @@ export function createCronStore(
         contentPart(input.owner),
         contentPart(input.ownerScopeId),
         contentPart(input.schedule),
-        contentPart(input.action),
-        contentPart(input.message),
+        contentPart(action),
+        contentPart(message),
         contentPart(input.destination),
         contentPart(input.runAs),
         contentPart(input.members),
@@ -123,8 +141,8 @@ export function createCronStore(
         schedule,
         ...(nextFireAt !== undefined ? { nextFireAt } : {}),
         ...(title ? { title } : {}),
-        ...(input.action !== undefined ? { action: input.action } : {}),
-        ...(input.message !== undefined ? { message: input.message } : {}),
+        ...(action !== undefined ? { action } : {}),
+        ...(message !== undefined ? { message } : {}),
         ...(input.runAs ? { runAs: input.runAs } : {}),
         ...(input.members ? { members: input.members } : {}),
         ...(input.unattendedGrants ? { unattendedGrants: input.unattendedGrants } : {}),
@@ -136,8 +154,6 @@ export function createCronStore(
     async update(id, patch) {
       const fields: Partial<Cron> = {};
       if (patch.title !== undefined) fields.title = normalizeTitle(patch.title);
-      if (patch.action !== undefined) fields.action = patch.action;
-      if (patch.message !== undefined) fields.message = patch.message;
       if (patch.schedule !== undefined) {
         const normalized = normalizeSchedule(patch.schedule, Date.now());
         fields.schedule = normalized.schedule;
@@ -150,6 +166,9 @@ export function createCronStore(
       if (patch.members !== undefined) fields.members = patch.members;
       if (patch.runAs !== undefined) fields.runAs = patch.runAs;
       if (patch.unattendedGrants !== undefined) fields.unattendedGrants = patch.unattendedGrants;
+      if (patch.action !== undefined || patch.message !== undefined) {
+        Object.assign(fields, cronContentPatch(patch.action, patch.message, Object.keys(fields).length > 0));
+      }
       return backing.merge(id, fields);
     },
     delete: (id) => backing.delete(id),
