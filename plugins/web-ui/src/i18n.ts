@@ -1365,6 +1365,7 @@ const ZH: Record<string, string> = {
   "Disable cron": "停用定时任务",
   "Cron actions": "定时任务操作",
   "Edit cron": "编辑定时任务",
+  "Use this task to repair the cron": "使用此任务内容修复定时任务",
   "Archive cron": "归档定时任务",
   "Run now": "立即运行",
   Schedule: "计划",
