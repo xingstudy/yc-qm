@@ -35,6 +35,7 @@ import { deploymentLayerRoutes } from "./deployment-layer.ts";
 import { egressAuditRoutes } from "./egress-audit.ts";
 import { slackEventRawRoutes } from "./slack-events.ts";
 import { authBrokerRoutes } from "./auth-broker.ts";
+import { portalMfaRoutes } from "./portal-mfa.ts";
 import { organizationRoutes } from "./organization.ts";
 import { loopItemRoutes } from "./loop-items.ts";
 import { searchRoutes } from "./search.ts";
@@ -92,6 +93,7 @@ export const apiRoutes: ReadonlyArray<Route<ApiCtx>> = [
   ...deploymentRoutes,
   ...egressAuditRoutes,
   ...authBrokerRoutes,
+  ...portalMfaRoutes,
   ...organizationRoutes,
   ...userModelAuthRoutes,
 ];

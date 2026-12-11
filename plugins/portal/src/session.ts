@@ -71,6 +71,7 @@ export interface SessionClaims {
   name?: string;
   auth?: number;
   anon?: boolean;
+  mfa?: true;
   sv?: number;
   iat: number;
   exp: number;

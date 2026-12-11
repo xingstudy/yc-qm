@@ -131,6 +131,12 @@ install -m 700 deploy-production-release.sh scripts/deploy-production-release.sh
 
 首次启动前编辑 `.env.production`，替换公开 HTTPS 地址、组织 ID、初始管理员授权、允许登录的邮箱域或邮箱、发件人和 SMTP 凭据、模型供应商凭据等运营样例值。将脚本生成的密钥安全保存到密钥管理系统。使用内置登录代理还必须填写邮件传输配置；Issuer、回调地址和私有端点必须始终与模板中的公开 URL 及 `auth` 服务配置一致。公开生产镜像不需要 `docker login`；只有私有仓库、企业策略或 Docker Hub 匿名限流场景才使用部署专用、只读的拉取凭据。
 
+生产模板设置了 `ORG_ADMISSION=invite_only`。首次使用空数据库时，把 `ADMIN_GRANTS` 中的初始管理员邮箱填入 `ORG_BOOTSTRAP_USERS`，管理员登录后即可邀请成员。现有部署需显式设置 `ORG_ADMISSION=invite_only`，才能关闭邮箱自助加入。切换前请复核已自动加入的成员，以及启用了自动开户的企业目录。
+
+在邀请制下，生产栈默认要求使用 `AUTH_ALLOWED_EMAIL_DOMAIN` 中的已验证邮箱。若有多个企业域，可用 `ORG_INVITE_EMAIL_DOMAINS` 指定逗号分隔的域名，并确保对应身份提供商允许这些域名。
+
+设置 `PORTAL_MFA_REQUIRED=1` 后，登录时需要验证器动态码。用户在首次登录时绑定验证器并获得八个一次性恢复码。启用前签发的 Portal 会话需要重新登录。详见 [Portal MFA](./plugins/portal/README.md#portal-mfa)。
+
 生产栈支持 `QM_DATABASE_MODE=bundled` 和 `external`。内置模式会启动随包提供的
 PostgreSQL，`POSTGRES_PASSWORD` 只要求至少 8 个字符，普通密码字符均可使用；包含 `$`、`#` 或
 空白的值必须按 Compose env-file 语法加引号。外部模式不会启动

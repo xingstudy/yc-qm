@@ -118,6 +118,23 @@ JSON file containing that deployment's environment and run
 `node --test test/integration/admin-login.test.ts` from the repository root. Use a
 disposable test deployment: the test redeems real links for its configured admin.
 
+## Portal MFA
+
+Set `PORTAL_MFA_REQUIRED=1` on the Portal to require a six-digit time-based
+one-time password (TOTP) before it issues a session. Use a Core build with the MFA
+endpoint, PostgreSQL, and a stable `CONNECTOR_SECRET_KEY`. The setting applies to
+email links, trusted OIDC, and operator-issued admin links. It also requires a fresh
+first-factor sign-in for existing Portal sessions that were issued without MFA.
+Set `PORTAL_MFA_REQUIRED=1` on Core as well when using deployment subdomains.
+Production Compose passes the setting to both services.
+
+On the first sign-in, the user scans a QR code or enters a setup key in their
+authenticator app, saves eight recovery codes, and confirms with a dynamic code.
+To replace a lost authenticator, start sign-in, choose **Use a recovery code**,
+and bind a new authenticator. Success invalidates the previous authenticator and
+its recovery codes. Core encrypts the authenticator secret and stores only recovery
+code hashes. Account-wide attempt limits and replay protection use PostgreSQL.
+
 ## Security model (the parts that must be right)
 
 - **Identity comes from verified OIDC or an operator-issued admin link.** The browser cannot assert an unsigned identity. The

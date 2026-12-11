@@ -8,6 +8,7 @@ import { ADMIN_LOGIN_SCRIPT, ADMIN_LOGIN_SCRIPT_HASH, openAdminLogin } from "./a
 import { PORTAL_I18N_SCRIPT, PORTAL_I18N_SCRIPT_HASH } from "./portal-i18n.ts";
 import { LRUCache } from "lru-cache";
 import { createTrustedEntry, trustedEntryConfig } from "./trusted-entry.ts";
+import { createMfaClient, MFA_PATH } from "./mfa.ts";
 import {
   deriveKey,
   seal,
@@ -98,6 +99,7 @@ const LOCAL_AUTH_BYPASS_REQUESTED = process.env.PORTAL_LOCAL_AUTH_BYPASS === "1"
 const LOCAL_AUTH_BYPASS = LOCAL_AUTH_BYPASS_REQUESTED && !IS_PROD && isLocalPortalUrl(PUBLIC_URL);
 const LOCAL_AUTH_PRINCIPAL = process.env.PORTAL_DEV_PRINCIPAL || process.env.USER || "dev-admin";
 const PLAYGROUND = process.env.PORTAL_PLAYGROUND === "1";
+const MFA_REQUIRED = process.env.PORTAL_MFA_REQUIRED === "1";
 const DEPLOYMENTS_ENABLED = process.env.PORTAL_DEPLOYMENTS_ENABLED
   ? process.env.PORTAL_DEPLOYMENTS_ENABLED === "1"
   : !PLAYGROUND;
@@ -176,7 +178,7 @@ const OIDC: OidcConfig = {
   issuer: process.env.OIDC_ISSUER ?? "https://slack.com",
   jwksUri: process.env.OIDC_JWKS_URI ?? "https://slack.com/openid/connect/keys",
   expectedTeamId: process.env.PORTAL_EXPECTED_TEAM_ID || undefined,
-  prompt: process.env.OIDC_PROMPT || undefined,
+  prompt: MFA_REQUIRED ? "login" : process.env.OIDC_PROMPT || undefined,
   hostedDomain: hostedDomainHint(process.env.OIDC_ISSUER ?? "https://slack.com", process.env.OIDC_ALLOWED_EMAIL_DOMAIN),
 };
 const OIDC_JWKS_CONFIGURED = Boolean(process.env.OIDC_JWKS_URI?.trim());
@@ -232,6 +234,13 @@ const PRINCIPAL_RULE: PrincipalRule = {
 
 const DEV_SECRET = "dev-only-insecure-portal-session-secret";
 const sessionKey = deriveKey(SESSION_SECRET ?? DEV_SECRET, "portal.session.v1");
+const mfa = createMfaClient({
+  core: CORE,
+  signingSecret: CORE_SIGNING_SECRET,
+  identitySecret: PORTAL_IDENTITY_SECRET,
+  key: deriveKey(SESSION_SECRET ?? DEV_SECRET, "portal.mfa.v1"),
+  secure: SECURE_COOKIES,
+});
 const tmpKey = deriveKey(SESSION_SECRET ?? DEV_SECRET, "portal.tmp.v1");
 const transactionKey = deriveKey(SESSION_SECRET ?? DEV_SECRET, "portal.oidc.transaction.v1");
 const handoffKey = deriveKey(SESSION_SECRET ?? DEV_SECRET, "portal.oidc.handoff.v1");
@@ -549,11 +558,19 @@ async function localDevSession(
   };
 }
 
-async function currentSession(req: IncomingMessage): Promise<SessionClaims | null> {
-  return (
-    openSession(readCookie(req.headers.cookie, "portal_session"), sessionKey, Date.now(), ORG, SESSION_MAX_TTL_S) ??
-    (await localDevSession(req))
+function authenticatedCookie(req: IncomingMessage): SessionClaims | null {
+  const session = openSession(
+    readCookie(req.headers.cookie, "portal_session"),
+    sessionKey,
+    Date.now(),
+    ORG,
+    SESSION_MAX_TTL_S,
   );
+  return !MFA_REQUIRED || session?.mfa === true ? session : null;
+}
+
+async function currentSession(req: IncomingMessage): Promise<SessionClaims | null> {
+  return authenticatedCookie(req) ?? (await localDevSession(req));
 }
 
 const CARD_STYLE = `<style>
@@ -604,6 +621,12 @@ const CARD_STYLE = `<style>
   .btn.ghost{ background:none; color:var(--muted); border:1px solid var(--border); }
   .btn.ghost:hover{ background:var(--secondary); color:var(--text); }
   .btn:focus-visible{ outline:2px solid color-mix(in srgb, var(--text) 35%, transparent); outline-offset:2px; }
+  .mfa-form{ display:grid; gap:10px; text-align:left; }
+  .mfa-form input{ width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
+  .mfa-setup{ margin-top:10px; }
+  .mfa-setup summary{ cursor:pointer; }
+  .mfa-setup code{ overflow-wrap:anywhere; }
+  .mfa-recovery-codes{ line-height:1.35; }
   .help{ color:var(--muted); font-size:12.5px; margin:20px 0 0; }
   .locale-toggle{ position:fixed; top:16px; right:16px; z-index:1; border:1px solid var(--border); border-radius:6px;
     background:var(--bg); color:var(--text); padding:6px 10px; cursor:pointer; }
@@ -1064,13 +1087,7 @@ async function mintPlaygroundSession(req: IncomingMessage, res: ServerResponse):
 }
 
 function renewSessionCookie(req: IncomingMessage, res: ServerResponse): void {
-  const session = openSession(
-    readCookie(req.headers.cookie, "portal_session"),
-    sessionKey,
-    Date.now(),
-    ORG,
-    SESSION_MAX_TTL_S,
-  );
+  const session = authenticatedCookie(req);
   if (!session) return;
   const now = Math.floor(Date.now() / 1000);
   if (now - session.iat < SESSION_RENEW_AFTER_S) return;
@@ -1151,6 +1168,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
   if (pathname === "/auth/login" && method === "GET") return authLogin(req, res, url);
   if (pathname === "/auth/callback" && method === "GET") return authCallback(req, res, url);
+  if (pathname === MFA_PATH && MFA_REQUIRED) return completePortalMfa(req, res, url);
   if (pathname.startsWith("/auth/trusted/") && method === "GET") return trustedAuth(req, res, url);
   if (pathname === "/auth/admin-login") return adminLogin(req, res);
   if (pathname === "/auth/logout" && method === "POST") {
@@ -1162,6 +1180,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       ...(COOKIE_DOMAIN ? [clearCookie("portal_session", "/", SECURE_COOKIES)] : []),
       clearCookie("portal_oidc_tmp", "/auth", SECURE_COOKIES),
       clearCookie("portal_oidc_handoff", "/auth", SECURE_COOKIES),
+      ...(MFA_REQUIRED ? [mfa.clear()] : []),
       ...(AUTH_BROKER_UPSTREAM ? [clearCookie("qm_idp_session", AUTH_BROKER_PREFIX, true)] : []),
       ...(LOCAL_AUTH_BYPASS && isLoopbackAddress(clientIpOf(req))
         ? [setCookie(LOCAL_LOGOUT_COOKIE, "1", { path: "/", maxAge: SESSION_TTL_S, secure: SECURE_COOKIES })]
@@ -1535,6 +1554,7 @@ async function adminLogin(req: IncomingMessage, res: ServerResponse): Promise<vo
     }
     throw error;
   }
+  if (MFA_REQUIRED) return startPortalMfa(res, session, "/admin/");
   setAuthenticatedSession(res, session);
   res.writeHead(303, { location: "/admin/", "cache-control": "no-store" });
   res.end();
@@ -1571,6 +1591,25 @@ async function trustedAuth(req: IncomingMessage, res: ServerResponse, url: URL):
       );
       adminCache.delete(identity.sub);
     }
+    if (MFA_REQUIRED) {
+      const sv = await coreActiveSessionVersion(identity.sub);
+      if (sv === null) return sendHtml(res, 403, signInErrorHtml("This account cannot sign in."));
+      const now = Math.floor(Date.now() / 1000);
+      return startPortalMfa(
+        res,
+        {
+          k: "session",
+          sub: identity.sub,
+          org: ORG,
+          sv,
+          name: identity.name,
+          auth: now,
+          iat: now,
+          exp: now + SESSION_TTL_S,
+        },
+        sanitizeReturnTo(identity.returnTo, PUBLIC_URL, APPS_DOMAIN),
+      );
+    }
     setAuthenticatedSession(res, identity.sub, identity.name);
     res.writeHead(302, {
       location: sanitizeReturnTo(identity.returnTo, PUBLIC_URL, APPS_DOMAIN),
@@ -1602,11 +1641,110 @@ function setAuthenticatedSession(res: ServerResponse, sessionOrSub: SessionClaim
       : sessionOrSub;
   setSession(res, [
     ...sessionCookieSet(seal(session, sessionKey), session.sub),
+    ...(MFA_REQUIRED ? [mfa.clear()] : []),
     clearCookie("portal_trusted_tmp", "/auth/trusted", SECURE_COOKIES),
     clearCookie("portal_oidc_tmp", "/auth", SECURE_COOKIES),
     clearCookie("portal_oidc_handoff", "/auth", SECURE_COOKIES),
     clearCookie("portal_impersonate", "/", SECURE_COOKIES),
   ]);
+}
+
+async function startPortalMfa(res: ServerResponse, session: SessionClaims, returnTo: string): Promise<void> {
+  const pending = mfa.start(session, returnTo);
+  const prepared = await mfa.request(pending);
+  if (prepared.status !== "challenge" && prepared.status !== "enroll") {
+    return sendHtml(res, 503, signInErrorHtml("Verification is temporarily unavailable. Please try again."));
+  }
+  setSession(res, [
+    mfa.cookie(prepared.status === "enroll" ? { ...pending, setup: prepared.setup } : pending),
+    clearCookie("portal_oidc_tmp", "/auth", SECURE_COOKIES),
+    clearCookie("portal_oidc_handoff", "/auth", SECURE_COOKIES),
+    clearCookie("portal_trusted_tmp", "/auth/trusted", SECURE_COOKIES),
+  ]);
+  res.writeHead(303, { location: MFA_PATH, "cache-control": "no-store" });
+  res.end();
+}
+
+async function completePortalMfa(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (req.method !== "GET" && req.method !== "POST") return json(res, 405, { error: "method_not_allowed" });
+  if (req.method === "POST" && !sameOriginRequest(req)) return json(res, 403, { error: "forbidden" });
+  const pending = mfa.pending(req.headers.cookie);
+  const expired = () => {
+    setSession(res, [mfa.clear()]);
+    return sendHtml(res, 400, signInErrorHtml("Verification expired. Please sign in again."));
+  };
+  if (!pending) return expired();
+  const session = authenticatedCookie(req);
+  if (session && session.sub !== pending.session.sub) return expired();
+  const recovery = url.searchParams.get("recover") === "1" ? true : undefined;
+  let invalid = false;
+  if (req.method === "POST") {
+    let form: URLSearchParams;
+    try {
+      form = new URLSearchParams(await readBody(req, 1024));
+    } catch (error) {
+      if (error instanceof PayloadTooLargeError) return json(res, 413, { error: "payload_too_large" });
+      throw error;
+    }
+    const code = form.get("code") ?? "";
+    const recoveryCode = form.get("recoveryCode");
+    const verified = await mfa.request(pending, {
+      code: code.length <= 80 ? code : "",
+      ...(recoveryCode !== null ? { recoveryCode: recoveryCode.length <= 80 ? recoveryCode : "" } : {}),
+    });
+    if (verified.status === "enrolled" || verified.status === "verified" || verified.status === "recovered") {
+      setAuthenticatedSession(res, { ...pending.session, mfa: true });
+      res.writeHead(303, { location: pending.returnTo, "cache-control": "no-store" });
+      return void res.end();
+    }
+    if (verified.status === "expired") return expired();
+    if (verified.status === "throttled") {
+      return sendHtml(res, 429, signInErrorHtml("Too many verification attempts. Wait five minutes and try again."));
+    }
+    if (verified.status !== "invalid") {
+      return sendHtml(res, 503, signInErrorHtml("Verification is temporarily unavailable. Please try again."));
+    }
+    invalid = true;
+  }
+  const prepared = await mfa.request(pending, undefined, recovery);
+  if (prepared.status === "expired") return expired();
+  if (prepared.status !== "challenge" && prepared.status !== "enroll") {
+    return sendHtml(res, 503, signInErrorHtml("Verification is temporarily unavailable. Please try again."));
+  }
+  const enrollment = prepared.status === "enroll" ? prepared : null;
+  if (enrollment && !pending.setup) setSession(res, [mfa.cookie({ ...pending, setup: enrollment.setup })]);
+  let heading = "Verify your sign-in";
+  if (enrollment) heading = enrollment.replacement ? "Replace your authenticator" : "Set up your authenticator";
+  const error = invalid
+    ? '<p class="reason" role="alert">That verification code is invalid or has already been used.</p>'
+    : "";
+  const setup = enrollment
+    ? `<img src="${escapeHtml(enrollment.qr)}" alt="Authenticator setup QR code" width="172" height="172">
+       <details class="mfa-setup"><summary>Enter a setup key manually</summary><p><code>${escapeHtml(enrollment.setup.secret)}</code></p></details>
+       <p>Save these one-time recovery codes somewhere safe.</p>
+       <pre class="mfa-recovery-codes">${enrollment.setup.recoveryCodes.map(escapeHtml).join("\n")}</pre>`
+    : "";
+  sendHtml(
+    res,
+    invalid ? 401 : 200,
+    cardPage({
+      title: heading,
+      heading,
+      msg: enrollment
+        ? "Scan this code with your authenticator app, then enter its six-digit code."
+        : "Enter the six-digit code from your authenticator app.",
+      icon: LOCK_ICON,
+      extra: `${setup}${error}`,
+      actions: `<form class="mfa-form" method="post" action="${MFA_PATH}${recovery ? "?recover=1" : ""}">
+      ${enrollment?.replacement ? '<label for="recovery-code">Recovery code</label><input id="recovery-code" name="recoveryCode" type="text" maxlength="80" autocomplete="off" spellcheck="false" required>' : ""}
+      <label for="mfa-code">Verification code</label>
+      <input id="mfa-code" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" spellcheck="false" required>
+      <button type="submit" class="btn primary">Verify</button>
+    </form>${enrollment ? "" : `<a class="btn ghost" href="${MFA_PATH}?recover=1">Use a recovery code</a>`}`,
+      help: "",
+    }),
+    `${PAGE_CSP}; img-src data:`,
+  );
 }
 
 async function authLogin(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
@@ -1675,6 +1813,7 @@ const LOGIN_DENIAL_MESSAGES: Record<string, string> = {
   suspended: "account suspended",
   deprovisioned: "account deactivated",
   not_invited: "account not invited",
+  email_domain_not_permitted: "a verified corporate email is required",
   source_disabled: "enterprise identity source is disabled",
   external_inactive: "enterprise account is inactive",
   identity_unmatched: "enterprise account is not linked yet; contact an administrator",
@@ -1825,6 +1964,7 @@ async function authCallback(req: IncomingMessage, res: ServerResponse, url: URL)
     sv: sessionVersion,
     ...(name ? { name } : {}),
   };
+  if (MFA_REQUIRED) return startPortalMfa(res, session, sanitizeReturnTo(tmp.returnTo, PUBLIC_URL, APPS_DOMAIN));
   setSession(res, [
     ...sessionCookieSet(seal(session, sessionKey), session.sub),
     clearCookie("portal_oidc_tmp", "/auth", SECURE_COOKIES),
@@ -1839,6 +1979,23 @@ async function authCallback(req: IncomingMessage, res: ServerResponse, url: URL)
 
 export function bootChecks(): void {
   const problems: string[] = [];
+  if (process.env.PORTAL_MFA_REQUIRED !== undefined && !["0", "1"].includes(process.env.PORTAL_MFA_REQUIRED)) {
+    problems.push("PORTAL_MFA_REQUIRED must be 0 or 1");
+  }
+  if (MFA_REQUIRED && (LOCAL_AUTH_BYPASS_REQUESTED || PLAYGROUND)) {
+    problems.push("PORTAL_MFA_REQUIRED cannot be used with local authentication bypass or playground mode");
+  }
+  if (
+    MFA_REQUIRED &&
+    (!SESSION_SECRET ||
+      SESSION_SECRET.length < 32 ||
+      !CORE_SIGNING_SECRET ||
+      !PORTAL_IDENTITY_SECRET ||
+      PORTAL_IDENTITY_SECRET.length < 32 ||
+      PORTAL_IDENTITY_SECRET === CORE_SIGNING_SECRET)
+  ) {
+    problems.push("PORTAL_MFA_REQUIRED requires a session secret and a distinct portal identity secret");
+  }
   if (!AUTH_BROKER_UPSTREAM && originOf(OIDC.authEndpoint) && originOf(OIDC.authEndpoint) === originOf(PUBLIC_URL)) {
     problems.push(
       "OIDC_AUTH_ENDPOINT is on the portal's own origin but AUTH_BROKER_UPSTREAM is unset — every sign-in would redirect from /auth/login back into the portal forever; wire AUTH_BROKER_UPSTREAM to the auth service or point OIDC_AUTH_ENDPOINT at a real identity provider",

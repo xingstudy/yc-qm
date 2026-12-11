@@ -16,6 +16,7 @@ import type { McpServerStore } from "../mcp/mcp-server-store.ts";
 import type { McpToolService } from "../mcp/mcp-tool-service.ts";
 import type { ReplayDedupe } from "../auth/replay-dedupe.ts";
 import type { PortalLoginTransactionStore } from "../auth/portal-login-transactions.ts";
+import type { PortalMfa } from "../auth/portal-mfa.ts";
 import type { FetchLike, OAuthClientResolver } from "../connectors/oauth.ts";
 import type { ConsentLinkStore } from "../connectors/consent-link.ts";
 import type { OAuthFlowStore } from "../connectors/oauth-flow-store.ts";
@@ -98,6 +99,7 @@ export interface ServerDeps {
   control: ControlService;
   replayDedupe?: ReplayDedupe;
   portalLoginTransactions?: PortalLoginTransactionStore;
+  portalMfa?: PortalMfa;
   deploymentLiveSmoke?: () => Promise<void>;
   brokerSessions?: BrokerSessionStore;
   connectorTokens?: ConnectorTokenStore;
@@ -192,6 +194,7 @@ export interface ServerDeps {
   deployAppsDomain?: string;
   deployGateSecret?: string;
   deployAppsSessionSecret?: string;
+  portalMfaRequired?: boolean;
   deployAppsLoginUrl?: string;
   deployAppsLoginPath?: "/auth/login" | "/auth/trusted/login";
   scheduler?: Scheduler;

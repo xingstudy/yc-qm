@@ -441,6 +441,7 @@ import {
   createPostgresPortalLoginTransactionStore,
   type PortalLoginTransactionStore,
 } from "./auth/portal-login-transactions.ts";
+import { createPortalMfa, type PortalMfa } from "./auth/portal-mfa.ts";
 import {
   emptyDeploymentLayer,
   loadDeploymentLayer,
@@ -605,6 +606,7 @@ export interface BuiltApp {
   featureFlags: FeatureFlagStore;
   replayDedupe?: ReplayDedupe;
   portalLoginTransactions: PortalLoginTransactionStore;
+  portalMfa?: PortalMfa;
   brokerSessions?: BrokerSessionStore;
   directory: DirectoryStore;
   projects: ProjectStore;
@@ -896,6 +898,7 @@ export function buildApp(
     orgId: config.orgId,
     admission: config.orgAdmission,
     autoJoinDomains: config.orgAutoJoinDomains,
+    inviteEmailDomains: config.orgInviteEmailDomains,
     auditLog,
     identity,
     externalIdentityLogin: identityLinking.login,
@@ -1856,6 +1859,14 @@ export function buildApp(
   const portalLoginTransactions = config.databaseUrl
     ? createPostgresPortalLoginTransactionStore(config.databaseUrl, { autoStart: false })
     : createMemoryPortalLoginTransactionStore();
+  const portalMfa =
+    pgArtifactMap && config.connectorSecretKey
+      ? createPortalMfa({
+          orgId: config.orgId,
+          store: pgArtifactMap.map("portal_mfa"),
+          encryptionKey: deriveConnectorKey(config.connectorSecretKey, "portal-mfa"),
+        })
+      : undefined;
   const credentialUsage = config.databaseUrl
     ? createPostgresCredentialUsageSink(config.databaseUrl)
     : createCredentialUsageSink();
@@ -3180,6 +3191,7 @@ export function buildApp(
     featureFlags,
     ...(replayDedupe ? { replayDedupe } : {}),
     portalLoginTransactions,
+    portalMfa,
     ...(brokerSessions ? { brokerSessions } : {}),
     directory,
     projects,
@@ -3237,6 +3249,7 @@ export function serverDeps(
     ...(config.requireSignedPortalIdentity ? { requireSignedPortalIdentity: true } : {}),
     ...(built.replayDedupe ? { replayDedupe: built.replayDedupe } : {}),
     portalLoginTransactions: built.portalLoginTransactions,
+    portalMfa: built.portalMfa,
     config: built.config,
     baseModelDefault,
     ...(built.brokerSessions ? { brokerSessions: built.brokerSessions } : {}),
@@ -3295,6 +3308,7 @@ export function serverDeps(
     ...(config.awsDeploy.appsDomain ? { deployAppsDomain: config.awsDeploy.appsDomain } : {}),
     ...(config.awsDeploy.gateSecret ? { deployGateSecret: config.awsDeploy.gateSecret } : {}),
     ...(config.deployAppsSessionSecret ? { deployAppsSessionSecret: config.deployAppsSessionSecret } : {}),
+    portalMfaRequired: config.portalMfaRequired,
     ...(config.deployAppsLoginUrl ? { deployAppsLoginUrl: config.deployAppsLoginUrl } : {}),
     ...(config.deployAppsLoginPath ? { deployAppsLoginPath: config.deployAppsLoginPath } : {}),
     scheduler: built.scheduler,

@@ -68,6 +68,7 @@ type LoginResult =
         | "suspended"
         | "deprovisioned"
         | "not_invited"
+        | "email_domain_not_permitted"
         | "email_unverified"
         | "source_disabled"
         | "external_inactive"
@@ -437,6 +438,7 @@ export function createOrganizationService(deps: {
   orgId: string;
   admission: OrgAdmission;
   autoJoinDomains: readonly string[];
+  inviteEmailDomains?: readonly string[];
   auditLog: AuditLog;
   identity: IdentityService;
   now?: () => number;
@@ -459,6 +461,7 @@ export function createOrganizationService(deps: {
   const { store, orgId, admission, identity, auditLog } = deps;
   const now = deps.now ?? Date.now;
   const autoJoinDomains = deps.autoJoinDomains.map((d) => d.toLowerCase());
+  const inviteEmailDomains = new Set(deps.inviteEmailDomains?.map((domain) => domain.toLowerCase()));
   const scopeLabel = `org:${orgId}`;
   const directory = createDirectoryVisibilityResolver({ store, orgId });
   const cache = new Map<string, ActiveCheck>();
@@ -609,6 +612,17 @@ export function createOrganizationService(deps: {
   }
 
   async function login(input: LoginInput): Promise<LoginResult> {
+    if (
+      admission === "invite_only" &&
+      inviteEmailDomains.size > 0 &&
+      !input.externalIdentity &&
+      (!input.email || !input.emailVerified || !inviteEmailDomains.has(emailDomain(input.email)))
+    ) {
+      await store.transact(orgId, (tx) =>
+        tx.audit(userEvent("org.user.login_denied", input.principalId, "email_domain_not_permitted")),
+      );
+      return { status: "denied", reason: "email_domain_not_permitted" };
+    }
     if (!input.externalIdentity && input.email && input.emailVerified) {
       const email = input.email.toLowerCase();
       await syncExternalMember(email);

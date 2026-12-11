@@ -93,6 +93,8 @@ test("the production example is a complete fail-closed template without organiza
   }
   assert.equal(values.get("NODE_ENV"), "production");
   assert.equal(values.get("PORTAL_LOCAL_AUTH_BYPASS"), "0");
+  assert.equal(values.get("PORTAL_MFA_REQUIRED"), "0");
+  assert.equal(values.get("ORG_ADMISSION"), "invite_only");
   assert.equal(values.get("PORTAL_DEPLOYMENTS_ENABLED"), "1");
   assert.equal(values.get("WEB_UI_CHAT_CHANNELS_ENABLED"), "1");
   assert.equal(values.get("AUTH_EMAIL_TRANSPORT"), "smtp");
@@ -246,7 +248,14 @@ test("literal production volume names survive Compose project overrides", () => 
           "--format",
           "json",
         ],
-        { env: { ...process.env, COMPOSE_PROJECT_NAME: "shell-project" } },
+        {
+          env: {
+            ...process.env,
+            COMPOSE_PROJECT_NAME: "shell-project",
+            ORG_BOOTSTRAP_USERS: "admin@acme.test",
+            PORTAL_MFA_REQUIRED: "1",
+          },
+        },
       ).toString(),
     ) as {
       name: string;
@@ -257,6 +266,11 @@ test("literal production volume names survive Compose project overrides", () => 
     assert.equal(rendered.volumes["postgres-data"]?.name, "qm_postgres-data");
     assert.equal(rendered.volumes["core-data"]?.name, "qm_core-data");
     assert.equal(rendered.services.portal?.environment?.PORTAL_DEPLOYMENTS_ENABLED, "1");
+    assert.equal(rendered.services.core?.environment?.ORG_ADMISSION, "invite_only");
+    assert.equal(rendered.services.core?.environment?.ORG_INVITE_EMAIL_DOMAINS, "example.com");
+    assert.equal(rendered.services.core?.environment?.ORG_BOOTSTRAP_USERS, "admin@acme.test");
+    assert.equal(rendered.services.core?.environment?.PORTAL_MFA_REQUIRED, "1");
+    assert.equal(rendered.services.portal?.environment?.PORTAL_MFA_REQUIRED, "1");
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }

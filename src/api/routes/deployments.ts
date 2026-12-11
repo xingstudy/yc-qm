@@ -856,12 +856,17 @@ export async function proxyDeploymentSubdomain(ctx: BaseCtx): Promise<boolean> {
     cleanUrlRedirect();
     return true;
   }
+  const sessionSecret = deps.deployAppsSessionSecret;
+  const viewerSession = sessionSecret
+    ? portalSessionClaims(req.headers.cookie, sessionSecret, Date.now(), deps.portalMfaRequired)
+    : null;
   let ownerSub: string | null = null;
   const ownerCookieValue = cookieValue(req.headers.cookie, "dpl_owner");
   if (ownerCookieValue) {
     const session = await verifyDeployOwnerToken(gateSecret, ownerCookieValue, slug);
     if (
       session &&
+      (!deps.portalMfaRequired || viewerSession?.sub === session.sub) &&
       (await organizationSessionIsActive(ctx, session.sub, session.sv)) &&
       (await app.canManageDeployment(slug, session.sub))
     ) {
@@ -901,16 +906,11 @@ export async function proxyDeploymentSubdomain(ctx: BaseCtx): Promise<boolean> {
       return true;
     }
     const reach = await app.reachDeployment(slug, "", { bypassAcl: true });
-    const sub = deps.deployAppsSessionSecret
-      ? portalSessionClaims(req.headers.cookie, deps.deployAppsSessionSecret)?.sub
-      : null;
-    await proxyReach(ctx, reach, pathname, sub ?? undefined);
+    await proxyReach(ctx, reach, pathname, viewerSession?.sub);
     return true;
   }
-  const sessionSecret = deps.deployAppsSessionSecret;
   const loginUrl = deps.deployAppsLoginUrl;
   const wantsHtml = ctx.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
-  const viewerSession = sessionSecret ? portalSessionClaims(req.headers.cookie, sessionSecret) : null;
   const sub =
     viewerSession &&
     (!ctx.deps.organization || viewerSession.org === configOrgId()) &&

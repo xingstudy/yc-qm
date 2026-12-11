@@ -21,11 +21,11 @@ const auditLog = { record() {}, events: async () => [], tail: async () => [] };
 const SESSION_SECRET = "portal-session-secret";
 const LOGIN_URL = "https://portal.example.com";
 
-function mintPortalSession(sub: string, expInSeconds = 3600, secret = SESSION_SECRET): string {
+function mintPortalSession(sub: string, expInSeconds = 3600, secret = SESSION_SECRET, mfa?: true): string {
   const key = createHmac("sha256", secret).update("portal.session.v1").digest();
   const now = Math.floor(Date.now() / 1000);
   const body = Buffer.from(
-    JSON.stringify({ k: "session", sub, org: "acme", sv: 1, iat: now, exp: now + expInSeconds }),
+    JSON.stringify({ k: "session", sub, org: "acme", sv: 1, iat: now, exp: now + expInSeconds, mfa }),
   ).toString("base64url");
   const sig = createHmac("sha256", key).update(body).digest("base64url");
   return `${body}.${sig}`;
@@ -59,6 +59,16 @@ test("portalSessionClaims: verifies current identity claims and rejects malforme
   ).toString("base64url");
   const sig = createHmac("sha256", key).update(body).digest("base64url");
   assert.equal(portalSessionClaims(`portal_session=${body}.${sig}`, SESSION_SECRET), null, "non-session claims");
+});
+
+test("portalSessionClaims requires an MFA-verified cookie when enforcement is enabled", () => {
+  const legacy = mintPortalSession("alice@example.com");
+  const verified = mintPortalSession("alice@example.com", 3600, SESSION_SECRET, true);
+  assert.equal(portalSessionClaims(`portal_session=${legacy}`, SESSION_SECRET, Date.now(), true), null);
+  assert.equal(
+    portalSessionClaims(`portal_session=${legacy}; portal_session=${verified}`, SESSION_SECRET, Date.now(), true)?.sub,
+    "alice@example.com",
+  );
 });
 
 test("forwarded app hosts fail closed before core routes when gateway configuration is absent", async () => {

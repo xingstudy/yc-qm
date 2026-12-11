@@ -10,15 +10,21 @@ export function portalSessionClaims(
   cookieHeader: string | undefined,
   secret: string,
   now = Date.now(),
+  requireMfa = false,
 ): DeploymentViewerSession | null {
   for (const token of readCookies(cookieHeader, "portal_session")) {
-    const claims = verifySessionToken(token, secret, now);
+    const claims = verifySessionToken(token, secret, now, requireMfa);
     if (claims) return claims;
   }
   return null;
 }
 
-function verifySessionToken(token: string, secret: string, now: number): DeploymentViewerSession | null {
+function verifySessionToken(
+  token: string,
+  secret: string,
+  now: number,
+  requireMfa: boolean,
+): DeploymentViewerSession | null {
   const key = createHmac("sha256", secret).update("portal.session.v1").digest();
   const dot = token.indexOf(".");
   if (dot <= 0 || dot === token.length - 1) return null;
@@ -35,6 +41,7 @@ function verifySessionToken(token: string, secret: string, now: number): Deploym
     return null;
   }
   if (claims.k !== "session") return null;
+  if (requireMfa && claims.mfa !== true) return null;
   if (typeof claims.sub !== "string" || !claims.sub) return null;
   if (typeof claims.org !== "string" || !claims.org) return null;
   if (!Number.isInteger(claims.sv) || (claims.sv as number) < 0) return null;

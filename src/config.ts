@@ -62,6 +62,7 @@ export interface Config {
   orgAdmission: OrgAdmission;
   orgAutoJoinDomains: string[];
   orgBootstrapUsers: string[];
+  orgInviteEmailDomains?: string[];
   directoryEnvironmentSources?: EnvironmentDirectorySource[];
   sessionStore: "memory" | "postgres";
   databaseUrl?: string;
@@ -165,6 +166,7 @@ export interface Config {
   deployGitDir: string;
   deployDialTimeoutMs: number;
   deployAppsSessionSecret?: string;
+  portalMfaRequired?: boolean;
   deployAppsLoginUrl?: string;
   deployAppsLoginPath?: "/auth/login" | "/auth/trusted/login";
   deepIdleMachineMs: number;
@@ -1383,6 +1385,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const orgInviteEmailDomains = (env.ORG_INVITE_EMAIL_DOMAINS ?? "")
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean);
   const authIssuer = (env.AUTH_ISSUER ?? publicUrl ?? "http://localhost:8099").replace(/\/$/, "");
   const slackEventsPort =
     env.SLACK_EVENTS_MODE?.trim() === "http" ? numEnvStrict("SLACK_EVENTS_PORT", env.SLACK_EVENTS_PORT) : undefined;
@@ -1406,6 +1412,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     orgAdmission,
     orgAutoJoinDomains,
     orgBootstrapUsers,
+    orgInviteEmailDomains,
+    portalMfaRequired: env.PORTAL_MFA_REQUIRED === "1",
     directoryEnvironmentSources: directoryEnvironmentSourcesFromEnv(env, `${authIssuer}/directory/callback`),
     ...(env.POSTHOG_API_KEY?.trim()
       ? { productAnalytics: { apiKey: env.POSTHOG_API_KEY.trim(), host: env.POSTHOG_HOST?.trim() } }

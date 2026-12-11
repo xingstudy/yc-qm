@@ -218,6 +218,21 @@ with the public URL and `auth` service settings in the template. Public release 
 not require `docker login`; authenticate with a deployment-only, read-only pull token only
 for a private repository, registry policy, or Docker Hub rate limit.
 
+The production template sets `ORG_ADMISSION=invite_only`. On a fresh database, set
+`ORG_BOOTSTRAP_USERS` to the initial administrator email from `ADMIN_GRANTS` so that
+administrator can sign in and invite members. On an existing deployment, set
+`ORG_ADMISSION=invite_only` explicitly to stop new email-based self-registration.
+In this mode, the production stack requires a verified address in
+`AUTH_ALLOWED_EMAIL_DOMAIN`. To allow multiple corporate domains, set
+`ORG_INVITE_EMAIL_DOMAINS` to their comma-separated list and admit them in the
+applicable identity provider.
+Review previously auto-joined users and any directory sources configured to provision users.
+
+Set `PORTAL_MFA_REQUIRED=1` to require an authenticator code after sign-in. Users
+set up their authenticator on their first sign-in and receive eight one-time recovery
+codes. Portal sessions issued before MFA was enabled require a fresh sign-in.
+See [Portal MFA](./plugins/portal/README.md#portal-mfa).
+
 The production stack supports `QM_DATABASE_MODE=bundled` and `external`. Bundled mode
 starts the packaged PostgreSQL service and requires a `POSTGRES_PASSWORD` of at least
 eight characters; ordinary password characters are supported. Quote values containing
