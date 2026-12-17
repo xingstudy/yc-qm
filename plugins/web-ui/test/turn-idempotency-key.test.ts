@@ -137,8 +137,8 @@ test("the pane send paths (crons, search) mint keys like the composer does", () 
     ["crons", crons],
     ["search", search],
   ] as const) {
-    const prompts = src.match(/agent\?\.prompt\(/g) ?? [];
-    const keyed = src.match(/agent\?\.prompt\(\s*userSendMessage\(/g) ?? [];
+    const prompts = src.match(/agent\??\.prompt\(/g) ?? [];
+    const keyed = src.match(/agent\??\.prompt\(\s*userSendMessage\(/g) ?? [];
     assert.equal(keyed.length, prompts.length, `${name}: every prompt goes through userSendMessage`);
     assert.ok(prompts.length > 0, `${name}: has at least one send path`);
   }

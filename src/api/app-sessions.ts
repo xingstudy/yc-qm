@@ -1,5 +1,5 @@
 import { sessionTreeRoot, sessionTreeRunCount, SUBAGENT_TREE_RUN_CAP } from "../sessions/session-syscalls.ts";
-import type { PendingApprovalRecord } from "../types.ts";
+import type { PendingApprovalRecord, SessionEntry } from "../types.ts";
 import { orgId as orgIdOf } from "../config.ts";
 import { parseScopeId, scopeId } from "../types.ts";
 import { fileArtifactId, artifactPath } from "../files/file-artifact-store.ts";
@@ -36,13 +36,28 @@ interface TranscriptWindow {
   beforeSeq?: number;
 }
 
-function tailWindowLimit(window?: TranscriptWindow): number | undefined {
-  if (window?.tailTurns === undefined || window.sinceSeq !== undefined) return undefined;
-  return Math.min(window.tailTurns * ENTRIES_PER_TURN_ESTIMATE, TAIL_WINDOW_ENTRY_CAP);
-}
-
-function coversTailWindow(entries: readonly { type: string }[], tailTurns: number): boolean {
-  return entries.filter((e) => e.type === "user").length >= tailTurns;
+async function readTranscriptWindow(
+  read: (limit?: number) => Promise<{ entries: SessionEntry[]; earlier: number }>,
+  window?: TranscriptWindow,
+) {
+  const tailTurns = window?.sinceSeq === undefined ? window?.tailTurns : undefined;
+  let limit =
+    tailTurns === undefined ? undefined : Math.min(tailTurns * ENTRIES_PER_TURN_ESTIMATE, TAIL_WINDOW_ENTRY_CAP);
+  while (true) {
+    const result = await read(limit);
+    const entries = transcriptEntries(result.entries);
+    const page = windowedTranscript(entries, window);
+    if (
+      limit === undefined ||
+      limit >= TAIL_WINDOW_ENTRY_CAP ||
+      result.earlier === 0 ||
+      page.earlier > 0 ||
+      entries.filter((entry) => entry.type === "user").length >= tailTurns!
+    ) {
+      return { entries, page, earlier: page.earlier + result.earlier };
+    }
+    limit = Math.min(limit * 2, TAIL_WINDOW_ENTRY_CAP);
+  }
 }
 
 export function createSessionMethods(
@@ -189,14 +204,20 @@ export function createSessionMethods(
     return entry && entry.type !== "soul" ? entry : undefined;
   };
 
-  const viewerStoredEntryAt = async (sessionId: string, principalId: string, seq: number) => {
+  const viewerEntryIfVisible = async (sessionId: string, principalId: string, entry: SessionEntry | undefined) => {
     const window = (await deps.sessions.participantWindowsOf(sessionId)).find((w) => w.principalId === principalId);
-    if (!window) return undefined;
-    const entry = await storedEntryAt(sessionId, seq);
-    return entry && entryWithinTenure(entry, window) ? entry : undefined;
+    return window && entry && entryWithinTenure(entry, window) ? entry : undefined;
   };
 
+  const viewerStoredEntryAt = async (sessionId: string, principalId: string, seq: number) =>
+    viewerEntryIfVisible(sessionId, principalId, await storedEntryAt(sessionId, seq));
+
+  const canonicalEntryAt = async (sessionId: string, seq: number) =>
+    (await deps.sessions.getTranscriptEntries(sessionId, { sinceSeq: seq, beforeSeq: seq + 1, limit: 1 }))[0];
+
   const viewerEntryAt = async (sessionId: string, principalId: string, seq: number) => {
+    const exact = await canonicalEntryAt(sessionId, seq);
+    if (exact) return exact.type === "soul" ? undefined : viewerEntryIfVisible(sessionId, principalId, exact);
     const latest = await deps.sessions.latestEntrySeq(sessionId);
     if (seq > latest) return undefined;
     let scoped = transcriptEntries(
@@ -209,6 +230,8 @@ export function createSessionMethods(
   };
 
   const renderedEntryAt = async (sessionId: string, seq: number) => {
+    const exact = await canonicalEntryAt(sessionId, seq);
+    if (exact) return exact;
     const latest = await deps.sessions.latestEntrySeq(sessionId);
     if (seq > latest) return undefined;
     let scoped = (await transcripts.forRender(sessionId, { limit: latest - seq + 1 })).entries;
@@ -244,24 +267,17 @@ export function createSessionMethods(
     async getSession(sessionId, window) {
       const session = await deps.sessions.get(sessionId);
       if (!session) return null;
-      let limit = tailWindowLimit(window);
-      const [initialRead, pinRecords] = await Promise.all([
-        transcripts.forRender(sessionId, { limit, beforeSeq: window?.beforeSeq }),
+      const [{ entries, page, earlier }, pinRecords] = await Promise.all([
+        readTranscriptWindow(
+          (limit) => transcripts.forRender(sessionId, { limit, beforeSeq: window?.beforeSeq }),
+          window,
+        ),
         deps.sessions.listPins(sessionId),
       ]);
-      let read = initialRead;
-      let all = transcriptEntries(read.entries);
-      while (limit !== undefined && read.earlier > 0 && !coversTailWindow(all, window!.tailTurns!)) {
-        limit *= 2;
-        read = await transcripts.forRender(sessionId, { limit, beforeSeq: window?.beforeSeq });
-        all = transcriptEntries(read.entries);
-      }
-      const w = windowedTranscript(all, window);
-      const earlier = w.earlier + read.earlier;
-      const pins = await decoratedPins(pinRecords, all, (seq) => storedEntryAt(sessionId, seq));
+      const pins = await decoratedPins(pinRecords, entries, (seq) => storedEntryAt(sessionId, seq));
       return {
         session,
-        entries: w.entries,
+        entries: page.entries,
         ...(earlier > 0 ? { earlierEntries: earlier } : {}),
         ...(pins.length ? { pins } : {}),
       };
@@ -290,27 +306,20 @@ export function createSessionMethods(
       const participantSession = await sessionForViewer(sessionId, principalId);
       const session = participantSession ?? (await cronSessionForViewer(sessionId, principalId));
       if (!session) return null;
-      let limit = tailWindowLimit(window);
-      const readTranscript = (readLimit?: number) =>
+      const readTranscript = (limit?: number) =>
         participantSession
-          ? transcripts.forViewer(sessionId, principalId, { limit: readLimit, beforeSeq: window?.beforeSeq })
-          : transcripts.forRender(sessionId, { limit: readLimit, beforeSeq: window?.beforeSeq });
-      const [initialRead, pinRecords] = await Promise.all([readTranscript(limit), deps.sessions.listPins(sessionId)]);
-      let read = initialRead;
-      let visible = transcriptEntries(read.entries);
-      while (limit !== undefined && read.earlier > 0 && !coversTailWindow(visible, window!.tailTurns!)) {
-        limit *= 2;
-        read = await readTranscript(limit);
-        visible = transcriptEntries(read.entries);
-      }
-      const w = windowedTranscript(visible, window);
-      const earlier = w.earlier + read.earlier;
-      const pins = await decoratedPins(pinRecords, visible, (seq) =>
+          ? transcripts.forViewer(sessionId, principalId, { limit, beforeSeq: window?.beforeSeq })
+          : transcripts.forRender(sessionId, { limit, beforeSeq: window?.beforeSeq });
+      const [{ entries, page, earlier }, pinRecords] = await Promise.all([
+        readTranscriptWindow(readTranscript, window),
+        deps.sessions.listPins(sessionId),
+      ]);
+      const pins = await decoratedPins(pinRecords, entries, (seq) =>
         participantSession ? viewerStoredEntryAt(sessionId, principalId, seq) : storedEntryAt(sessionId, seq),
       );
       return {
         session,
-        entries: w.entries,
+        entries: page.entries,
         ...(earlier > 0 ? { earlierEntries: earlier } : {}),
         ...(pins.length ? { pins } : {}),
       };

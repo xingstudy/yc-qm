@@ -52,6 +52,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
     url: `http://localhost${opts.path}`,
     pretendToBeVisual: true,
   });
+  dom.window.Element.prototype.getAnimations = () => [];
   dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   if (opts.locale) dom.window.localStorage.setItem("qm:locale", opts.locale);
   if (opts.lastChatId) dom.window.localStorage.setItem("web-ui:last-chat:test:tester", opts.lastChatId);
