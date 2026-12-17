@@ -869,13 +869,22 @@ async function editCronWithAgent(c: CronView): Promise<void> {
       : undefined;
   if (!destinationChat) return;
   cronDialog = null;
-  await openSession(destinationChat);
-  const conv = allConversations().find((candidate) => candidate.state.sessionId === destinationChat.id);
-  void conv?.state.agent?.prompt(
-    userSendMessage(
-      `Help me edit cron ${c.id} ("${cronTitle(c)}"). Its current schedule is ${cronScheduleSummary(c)}. Ask what I want changed, then update its task, schedule, timezone, destination, or run mode as requested.`,
-    ),
-  );
+  await ensureContexts();
+  const conv = startNewChat(destinationChat.scopeId, destinationChat.channelName ?? null);
+  if (!conv?.state.agent) return;
+  const agent = conv.state.agent;
+  try {
+    await conv.composer.refreshRuntimeSelection(destinationChat.scopeId, agent);
+    if (conv.state.agent !== agent || agent.state.isStreaming) return;
+    await agent.prompt(
+      userSendMessage(
+        `Help me edit cron ${c.id} ("${cronTitle(c)}"). Its current schedule is ${cronScheduleSummary(c)}. Use cron get to inspect its settings. Ask what I want changed, then update its task, schedule, timezone, destination, or run mode as requested. Read run history only if I ask about past runs.`,
+      ),
+    );
+  } catch (error) {
+    conv.composer.state.error = t(errMessage(error, "edit failed"));
+    conv.redraw();
+  }
 }
 
 async function archiveCron(id: string, archived: boolean): Promise<void> {

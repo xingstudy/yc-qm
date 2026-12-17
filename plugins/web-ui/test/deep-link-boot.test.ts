@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { harness, SESSION, type Harness } from "./deep-link-boot-fixture.ts";
+import { runtimeConfig } from "./runtime-fixture.ts";
 
 test("concurrent safe boots share one page initialization", async () => {
   const h = await harness({ path: "/files" });
@@ -556,6 +557,74 @@ test("a notification run link opens the styled cron detail and keeps its run tar
     const worklog = document.querySelector<HTMLAnchorElement>(".cron-run-row.notification-target .cron-run-worklog");
     assert.ok(worklog?.href.includes("run-worklog"));
     assert.equal(location.search, `?run=${encodeURIComponent(fireKey)}`);
+  } finally {
+    await h.close();
+  }
+});
+
+test("editing a cron starts a fresh conversation in the result chat's scope", async () => {
+  const resultChat = { ...SESSION, scopeId: "group:project-crons" };
+  const h = await harness({
+    path: "/crons/cron-edit",
+    listSessions: [resultChat],
+    contexts: [
+      { scopeId: resultChat.scopeId, kind: "group", name: "Project Crons", sessionCount: 1, lastActivityAt: null },
+    ],
+    crons: [
+      {
+        id: "cron-edit",
+        ownerScopeId: resultChat.scopeId,
+        owner: "tester",
+        title: "Morning report",
+        action: "Summarize the day",
+        destination: { type: "web", target: resultChat.threadRef },
+        schedule: { everyMs: 86400000 },
+        enabled: true,
+        createdAt: 123,
+      },
+    ],
+  });
+  try {
+    const fetch = globalThis.fetch;
+    const turns: Array<{ threadRef: string; scopeId: string; text: string }> = [];
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (path.startsWith("/api/runtime-config")) {
+        const scopeId = new URL(path, location.origin).searchParams.get("scopeId") ?? SESSION.scopeId;
+        return Response.json(runtimeConfig(scopeId));
+      }
+      if (path === "/api/turn") {
+        turns.push(JSON.parse(String(init?.body)));
+        return Response.json({ status: "ok", reply: "What should change?" });
+      }
+      return fetch(input, init);
+    };
+    const booted = h.boot();
+    h.releaseSessions();
+    await booted;
+    await h.sessionsReady();
+    const editButton = () => document.querySelector<HTMLButtonElement>(".cron-detail-actions button");
+    for (let i = 0; i < 20 && !editButton(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(editButton());
+    editButton()!.click();
+    const edit = [...document.querySelectorAll<HTMLButtonElement>(".cron-edit-dialog button")].find(
+      (button) => button.textContent?.trim() === "Edit behavior with agent",
+    );
+    assert.ok(edit);
+    edit.click();
+    const replyVisible = () =>
+      [...document.querySelectorAll<HTMLElement & { content: string }>("qm-markdown")].some(
+        (block) => block.content === "What should change?",
+      );
+    for (let i = 0; i < 20 && !replyVisible(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(h.appState.currentView, "chats");
+    assert.ok(replyVisible());
+    assert.equal(turns.length, 1);
+    assert.equal(turns[0]!.scopeId, resultChat.scopeId);
+    assert.equal(turns[0]!.threadRef, h.visibleConversation().state.threadRef);
+    assert.notEqual(turns[0]!.threadRef, resultChat.threadRef);
+    assert.match(turns[0]!.text, /Help me edit cron cron-edit/);
+    assert.ok(!h.requests.some((path) => path.startsWith(`/api/sessions/${resultChat.id}`)));
   } finally {
     await h.close();
   }

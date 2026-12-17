@@ -272,3 +272,48 @@ test("earlier pages retain tape fallback and viewer tenure boundaries", async ()
     await built.runtime.stop();
   }
 });
+
+test("scheduled results cannot make a chat page read an unbounded transcript", async () => {
+  const built = freshApp();
+  try {
+    const scope = scopeId("personal", "U1");
+    const session = await built.sessions.getOrCreateByThread("web:U1:reports", "dm", scope, undefined, "web");
+    await built.sessions.addParticipant(session.id, "U1", undefined, { includeHistory: true });
+    const { lease } = await built.sessions.acquireLease(session.id);
+    for (let i = 0; i < 2_500; i++) {
+      await built.sessions.append(lease!, {
+        type: "assistant",
+        payload: { via: "cron", text: `Report ${i}` },
+        scopeLabel: scope,
+      });
+    }
+    await built.sessions.releaseLease(lease!);
+    const read = built.sessions.getTranscriptEntries.bind(built.sessions);
+    const limits: Array<number | undefined> = [];
+    built.sessions.getTranscriptEntries = async (id, opts) => {
+      limits.push(opts?.limit);
+      return read(id, opts);
+    };
+
+    for (const page of [
+      await built.app.getSession(session.id, { tailTurns: 25 }),
+      await built.app.getSessionForViewer(session.id, "U1", { tailTurns: 25 }),
+    ]) {
+      assert.equal(page?.entries.length, 2_000);
+      assert.equal(page.earlierEntries, 500);
+      assert.equal(page.entries.at(-1)?.seq, 2_499);
+    }
+    assert.deepEqual(limits, [1_000, 2_000, 1_000, 2_000]);
+
+    limits.length = 0;
+    const linked = await built.app.getSessionEntryForViewer(session.id, "U1", 10);
+    assert.deepEqual(linked?.entry.payload, { via: "cron", text: "Report 10" });
+    assert.deepEqual(limits, [1]);
+
+    const earlier = await built.app.getSessionForViewer(session.id, "U1", { tailTurns: 25, beforeSeq: 500 });
+    assert.equal(earlier?.entries.length, 500);
+    assert.equal(earlier.entries.at(-1)?.seq, 499);
+  } finally {
+    await built.runtime.stop();
+  }
+});
